@@ -9,6 +9,7 @@
   let ttView = 'teacher';        // 课程表视角：teacher=教师课表(默认) | class=班级课表
   let ttTeacherFilter = '';
   let ttClassFilter = '';
+  let ttShowAll = false;         // 课程表明细是否全部展开（大数据量下默认折叠）
   let selectedId = null;
   let conflicts = [];
   let conflictIds = new Set();
@@ -461,12 +462,18 @@
       return;
     }
 
+    // 一次分组建索引：key = 节次||星期，避免每个单元格全量 filter（大数据量下极慢）
+    const cellIndex = Object.create(null);
+    for (const w of shown) {
+      const key = String(w.period || '').trim() + '||' + w.day;
+      (cellIndex[key] || (cellIndex[key] = [])).push(w);
+    }
     html += '<table class="tt-matrix"><thead><tr><th style="width:92px">时间 / 节次</th>' +
       days.map(d => `<th>${esc(d)}</th>`).join('') + '</tr></thead><tbody>';
     periods.forEach(p => {
       html += `<tr><th>${esc(p)}</th>`;
       days.forEach(d => {
-        const cells = shown.filter(w => String(w.period || '').trim() === p && w.day === d);
+        const cells = cellIndex[String(p).trim() + '||' + d] || [];
         if (!cells.length) { html += '<td><div class="tt-cell tt-empty">·</div></td>'; return; }
         const cellHtml = cells.map(w => {
           const s = sub[String(w.subjectId)] || {}, t = tea[String(w.teacherId)] || {}, c = cls[String(w.classId)] || {};
@@ -487,24 +494,41 @@
     });
     html += '</tbody></table>';
 
-    // 明细编辑表（始终显示全部字段，按当前视角筛选）
-    html += '<div class="tt-legend">下面是可编辑的逐节明细（修改后自动保存），共 ' + shown.length + ' 节。</div>';
+    // 明细编辑表：数据量大时默认只渲染前 60 条，可展开全部，避免一次性生成数万个下拉选项
+    const LIMIT = 60;
+    const visible = ttShowAll ? shown : shown.slice(0, LIMIT);
+    const optCache = {};
+    const optHtml = (key, arr) => {
+      if (!optCache[key]) optCache[key] = arr.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');
+      return optCache[key];
+    };
+    const selectWith = (htmlOpts, sel) => htmlOpts.replace(
+      new RegExp('value="' + String(sel).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '"'),
+      m => m + ' selected');
+    const dayOptsBase = TT_DAYS.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
+    const clsOpts = optHtml('c', state.classes), subOpts = optHtml('s', state.subjects), teaOpts = optHtml('t', state.teachers || []);
+
+    html += '<div class="tt-legend">下面是可编辑的逐节明细（修改后自动保存），共 ' + shown.length + ' 节。' +
+      (shown.length > LIMIT
+        ? ` <button class="btn ghost" data-tt-expand="${ttShowAll ? 'less' : 'all'}">${ttShowAll ? '收起' : '显示全部 ' + shown.length + ' 节'}</button>`
+        : '') + '</div>';
     html += '<table class="data-table" style="margin-top:8px"><thead><tr>' +
       ['星期', '节次', '班级', '科目', '教师', '教室', ''].map(h => `<th>${h}</th>`).join('') + '</tr></thead><tbody>';
-    shown.forEach(w => {
-      const opts = (arr, sel) => arr.map(x => `<option value="${esc(x.id)}" ${String(sel) === String(x.id) ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
-      const dayOpts = Array.from(new Set([...TT_DAYS, ...shown.map(x => x.day).filter(Boolean)]))
-        .map(d => `<option value="${esc(d)}" ${String(w.day) === String(d) ? 'selected' : ''}>${esc(d)}</option>`).join('');
+    visible.forEach(w => {
+      const daySel = `<option value="">未指定</option>` + selectWith(dayOptsBase, w.day);
       html += `<tr>
-        <td><select class="cell-input" data-row="timetable" data-id="${esc(w.id)}" data-key="day">${dayOpts}</select></td>
+        <td><select class="cell-input" data-row="timetable" data-id="${esc(w.id)}" data-key="day">${daySel}</select></td>
         <td><input class="cell-input" data-row="timetable" data-id="${esc(w.id)}" data-key="period" value="${esc(w.period || '')}"></td>
-        <td><select class="cell-input" data-row="timetable" data-id="${esc(w.id)}" data-key="classId"><option value="">未指定</option>${opts(state.classes, w.classId)}</select></td>
-        <td><select class="cell-input" data-row="timetable" data-id="${esc(w.id)}" data-key="subjectId">${opts(state.subjects, w.subjectId)}</select></td>
-        <td><select class="cell-input" data-row="timetable" data-id="${esc(w.id)}" data-key="teacherId"><option value="">未指定</option>${opts(state.teachers || [], w.teacherId)}</select></td>
+        <td><select class="cell-input" data-row="timetable" data-id="${esc(w.id)}" data-key="classId"><option value="">未指定</option>${selectWith(clsOpts, w.classId)}</select></td>
+        <td><select class="cell-input" data-row="timetable" data-id="${esc(w.id)}" data-key="subjectId">${selectWith(subOpts, w.subjectId)}</select></td>
+        <td><select class="cell-input" data-row="timetable" data-id="${esc(w.id)}" data-key="teacherId"><option value="">未指定</option>${selectWith(teaOpts, w.teacherId)}</select></td>
         <td><input class="cell-input" data-row="timetable" data-id="${esc(w.id)}" data-key="room" value="${esc(w.room || '')}"></td>
         <td><button class="row-delete" data-delete-row="timetable" data-id="${esc(w.id)}" title="删除">删除</button></td>
       </tr>`;
     });
+    if (!ttShowAll && shown.length > LIMIT) {
+      html += `<tr><td colspan="7" style="text-align:center;color:var(--muted)">… 其余 ${shown.length - LIMIT} 节已折叠，点上方“显示全部”查看</td></tr>`;
+    }
     html += '</tbody></table>';
     $('#dataTable').innerHTML = html;
   }
@@ -760,6 +784,8 @@
       if (tab) { dataTab = tab.dataset.tab; renderData(); return; }
       const viewBtn = e.target.closest('[data-tt-view]');
       if (viewBtn) { ttView = viewBtn.dataset.ttView; renderTimetable(); return; }
+      const expandBtn = e.target.closest('[data-tt-expand]');
+      if (expandBtn) { ttShowAll = expandBtn.dataset.ttExpand === 'all'; renderTimetable(); return; }
       const add = e.target.closest('[data-add-row]');
       if (add) {
         if (add.dataset.addRow === 'timetable') {

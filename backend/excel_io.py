@@ -575,15 +575,69 @@ def _matrix_teacher(ws, default_name: str = "") -> str:
     return default_name or ""
 
 
-def _parse_matrix_timetable(ws, state: Dict[str, Any], default_teacher: str = "") -> int:
-    """读取矩阵式周课表，返回新增节数；节次完全按表格内容自适应。"""
+def _sheet_role(ws) -> str:
+    """判断工作表是教师课表还是班级课表。
+    教师课表标题含“姓名(N节)”，其单元格下一行括号里是班级名；
+    班级课表标题为班级名（无节数），括号里是教师名。
+    """
+    for r in range(1, min(ws.max_row, 6) + 1):
+        for c in range(1, min(ws.max_column, 20) + 1):
+            v = _cell_text(ws.cell(r, c).value)
+            if re.match(r"^.+?[\(（]\d+\s*节[\)）]$", v):
+                return "teacher"
+    return "class"
+
+
+def _add_unique(state: Dict[str, Any], seen: set, day: str, period: str,
+                subject: str, klass: str, teacher: str) -> bool:
+    """按 (星期,节次,班级,科目,教师) 去重写入 timetable，返回是否新增。"""
+    if not subject:
+        return False
+    sid = _ensure_subject(state, subject)
+    cid = _ensure_class(state, klass) if klass else ""
+    tid = _ensure_teacher(state, teacher, subject) if teacher else ""
+    key = (day, period, cid, sid, tid)
+    if key in seen:
+        return False
+    seen.add(key)
+    state["timetable"].append({
+        "id": "w%d" % (len(state["timetable"]) + 1),
+        "day": day, "period": period,
+        "classId": cid, "subjectId": sid, "teacherId": tid, "room": "",
+    })
+    return True
+
+
+def _parse_matrix_timetable(ws, state: Dict[str, Any], default_teacher: str = "",
+                            seen: set = None) -> int:
+    """读取矩阵式周课表，返回新增节数；节次完全按表格内容自适应。
+    兼容两种单元格写法：
+      1) 同一格内“科目\\n(班级)” —— 直接解析；
+      2) 学校真实表：奇数行是“科目”，紧接下一行是“(教师名)”或“(班级名)”——跨行配对。
+    角色由工作表标题判定：教师表括号里是班级，班级表括号里是教师。
+    """
     layout = _matrix_layout(ws)
     if not layout:
         return 0
+    if seen is None:
+        seen = set()
     header_row, day_cols, period_col = layout
     first_day_col = min(day_cols)
-    teacher = _matrix_teacher(ws, default_teacher)
+    sheet_name = str(ws.title or "").strip()
+    # 用已有实体判断该表的名字属于教师还是班级，纠正标题判别
+    known_teachers = {str(t.get("name")) for t in state.get("teachers", [])}
+    known_classes = {str(c.get("name")) for c in state.get("classes", [])}
+    if sheet_name in known_teachers:
+        role = "teacher"
+    elif sheet_name in known_classes:
+        role = "class"
+    else:
+        role = _sheet_role(ws)
+    teacher_hint = _matrix_teacher(ws, default_teacher)
+
     added, last_period = 0, ""
+    # 记录每列“上一行的科目”，用于与下一行括号配对
+    pending: Dict[int, tuple] = {}
 
     def period_of(row: int) -> str:
         for c in range(first_day_col - 1, period_col - 1, -1):
@@ -593,6 +647,17 @@ def _parse_matrix_timetable(ws, state: Dict[str, Any], default_teacher: str = ""
             return v
         return ""
 
+    def emit(day: str, period: str, subject: str, bracket: str):
+        nonlocal added
+        if role == "teacher":
+            # 教师表：教师=表名，括号里是班级
+            ok = _add_unique(state, seen, day, period, subject, bracket, teacher_hint or sheet_name)
+        else:
+            # 班级表：班级=表名，括号里是教师
+            ok = _add_unique(state, seen, day, period, subject, sheet_name, bracket)
+        if ok:
+            added += 1
+
     for r in range(header_row + 1, ws.max_row + 1):
         current = period_of(r)
         if current:
@@ -600,26 +665,48 @@ def _parse_matrix_timetable(ws, state: Dict[str, Any], default_teacher: str = ""
         period = last_period
         if not period:
             continue
+        row_pending: Dict[int, tuple] = {}
         for c, day in day_cols.items():
-            for subject, klass in _split_subject_class(ws.cell(r, c).value):
+            raw = ws.cell(r, c).value
+            text = _cell_text(raw).strip()
+            if not text or text in _GROUP_LABELS:
+                continue
+            # 情形1：同一格内“科目(班级)”或“科目\n(班级)”
+            inline = _split_subject_class(text)
+            # 判断是否为“纯括号行”（上一行科目的续行）
+            only_bracket = re.match(r"^[\(（]([^()（）]+)[\)）]$", text)
+            if only_bracket:
+                bracket = only_bracket.group(1).strip()
+                prev = pending.get(c)
+                if prev:
+                    emit(day, prev[1], prev[0], bracket)
+                continue
+            # 纯科目文本（可能一行多个用分号分隔）
+            for subject, klass in inline:
                 if not subject:
                     continue
-                sid = _ensure_subject(state, subject)
-                cid = _ensure_class(state, klass) if klass else ""
-                tid = _ensure_teacher(state, teacher, subject) if teacher else ""
-                state["timetable"].append({
-                    "id": "w%d" % (len(state["timetable"]) + 1),
-                    "day": day, "period": period,
-                    "classId": cid, "subjectId": sid, "teacherId": tid, "room": "",
-                })
-                added += 1
+                # 同格括号内容：纯英文/数字缩写（如“人工智能(AI)”的 AI）是科目别名，
+                # 不是班级也不是教师，忽略括号，把科目暂存等待下一行续行括号配对。
+                alias_like = bool(klass) and re.fullmatch(r"[A-Za-z0-9\s]+", klass) is not None
+                if klass and not alias_like:
+                    # 同一格内直接带班级/教师：按角色决定
+                    if role == "teacher":
+                        emit(day, period, subject, klass)
+                    else:
+                        if _add_unique(state, seen, day, period, subject, sheet_name, klass):
+                            added += 1
+                else:
+                    # 暂存，等待下一行括号配对；同一节次内有效
+                    row_pending[c] = (subject, period)
+        pending = {c: v for c, v in row_pending.items()}
     return added
 
 
-def _parse_timetable_any(ws, state: Dict[str, Any], default_teacher: str = "") -> int:
+def _parse_timetable_any(ws, state: Dict[str, Any], default_teacher: str = "",
+                         seen: set = None) -> int:
     """自动识别矩阵式/流水表；返回新增节数。"""
     if _matrix_layout(ws):
-        return _parse_matrix_timetable(ws, state, default_teacher)
+        return _parse_matrix_timetable(ws, state, default_teacher, seen)
     before = len(state["timetable"])
     _parse_timetable_sheet(ws, state)
     return len(state["timetable"]) - before
@@ -825,11 +912,12 @@ def import_timetable(path: str, base_state: Dict[str, Any]) -> Dict[str, Any]:
     state = base_state
     state["timetable"] = []
     parsed = 0
+    seen = set()   # 跨工作表共享去重：班级表与教师表描述同一节课，只保留一条
     for sheet_name in wb.sheetnames:
         if "说明" in sheet_name:
             continue
         before = len(state["timetable"])
-        _parse_timetable_any(wb[sheet_name], state)
+        _parse_timetable_any(wb[sheet_name], state, seen=seen)
         if len(state["timetable"]) > before:
             parsed += len(state["timetable"]) - before
     if not parsed:
