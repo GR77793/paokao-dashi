@@ -218,7 +218,41 @@
     renderData();
     renderRules();
     call('setTitle', state.projectName || '未命名项目').catch(() => {});
+    renderStatusbar();
     markSaved();
+  }
+
+  function renderStatusbar() {
+    const total = state.classes.length * state.subjects.length;
+    const done = state.assignments.length;
+    const pct = total ? Math.round(done / total * 100) : 0;
+    $('#sbProject').textContent = state.projectName || '未命名项目';
+    $('#sbStats').innerHTML = [
+      ['班', state.classes.length], ['科', state.subjects.length],
+      ['师', (state.teachers || []).length], ['课', (state.timetable || []).length],
+      ['场', state.rooms.length], ['段', state.slots.length]
+    ].map(([k, v]) => `<span class="sb-metric"><b>${v}</b>${k}</span>`).join('');
+    $('#sbProgress').innerHTML = `<span class="sb-bar"><i style="width:${pct}%"></i></span><span class="sb-pct">${done}/${total} · ${pct}%</span>`;
+    const health = $('#sbHealth');
+    health.className = 'sb-health ' + (conflicts.length ? 'bad' : 'good');
+    health.querySelector('span').textContent = conflicts.length ? (conflicts.length + ' 处冲突') : '无冲突';
+  }
+
+  function setSaveStatus(kind, text) {
+    const el = $('#sbStatus');
+    el.className = 'sb-status ' + kind;
+    $('#sbStatusText').textContent = text;
+  }
+
+  function startClock() {
+    const el = $('#sbClock');
+    const tick = () => {
+      const d = new Date();
+      const p = (n) => String(n).padStart(2, '0');
+      el.textContent = `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    };
+    tick();
+    setInterval(tick, 1000);
   }
 
   function renderStats() {
@@ -521,6 +555,7 @@
     const el = $('#saveIndicator');
     el.textContent = '已自动保存';
     el.className = 'save-indicator saved';
+    setSaveStatus('saved', '本地已保存');
   }
 
   async function commit(message) {
@@ -528,12 +563,14 @@
     const el = $('#saveIndicator');
     el.textContent = '保存中…';
     el.className = 'save-indicator saving';
+    setSaveStatus('saving', '保存中…');
     try {
       const res = await call('autosave', JSON.stringify(state));
       if (!res.ok) throw new Error(res.error || '保存失败');
       markSaved();
     } catch (e) {
       el.textContent = '保存失败';
+      setSaveStatus('error', '保存失败');
       toast('自动保存失败：' + e.message, 'error');
     }
     if (message) toast(message, 'success');
@@ -881,6 +918,7 @@
   /* ---------- 启动 ---------- */
   async function start() {
     wireEvents();
+    startClock();
     try {
       const res = await call('getInitialState');
       if (!res.ok) throw new Error(res.error || '读取初始数据失败');
