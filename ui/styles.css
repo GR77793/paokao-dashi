@@ -37,7 +37,7 @@ button,input,select{font-family:inherit;font-size:inherit}
 
 /* ---------- 顶栏 ---------- */
 .topbar{
-  height:68px;flex:0 0 68px;background:rgba(255,255,255,.92);backdrop-filter:blur(14px);
+  height:68px;flex:0 0 68px;background:#fff;
   border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 24px;gap:26px;z-index:10;
 }
 .brand{display:flex;align-items:center;gap:12px;min-width:212px}
@@ -100,7 +100,7 @@ button,input,select{font-family:inherit;font-size:inherit}
 .sidebar-bottom{margin-top:auto;padding:12px 6px 2px;position:relative}
 .side-card{
   background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);border-radius:12px;
-  padding:14px;margin-bottom:16px;display:flex;flex-direction:column;gap:10px;backdrop-filter:blur(6px);
+  padding:14px;margin-bottom:16px;display:flex;flex-direction:column;gap:10px;
 }
 .side-card .side-row{display:flex;justify-content:space-between;align-items:center;font-size:12px}
 .side-card .side-row b{color:#fff;font-size:15px;font-weight:700}
@@ -342,25 +342,22 @@ table.tt-matrix td{height:60px;vertical-align:middle;background:#fbfcfe;border-r
 .sb-progress{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
 .sb-bar{width:74px;height:6px;border-radius:6px;background:#e5eaf4;overflow:hidden;display:inline-block;position:relative}
 .sb-bar i{display:block;height:100%;border-radius:6px;background:var(--grad);transition:width .45s cubic-bezier(.4,0,.2,1);position:relative}
-.sb-bar i:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.5),transparent);animation:shimmer 2.2s infinite}
-@keyframes shimmer{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
 .sb-pct{color:#5b6885;font-variant-numeric:tabular-nums;font-weight:600}
 .sb-health{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;font-weight:500}
 .sb-health.good{color:var(--success)}
 .sb-health.good .sb-dot{background:var(--success);box-shadow:0 0 0 3px rgba(31,163,122,.14)}
 .sb-health.bad{color:var(--danger)}
-.sb-health.bad .sb-dot{background:var(--danger);box-shadow:0 0 0 3px rgba(226,87,76,.14);animation:pulse 1.2s infinite}
+.sb-health.bad .sb-dot{background:var(--danger);box-shadow:0 0 0 3px rgba(226,87,76,.14)}
 .sb-clock{font-variant-numeric:tabular-nums;letter-spacing:.04em;color:#5b6885;font-weight:600}
 .sb-version{background:var(--grad);color:#fff;padding:3px 9px;border-radius:6px;font-weight:700;letter-spacing:.04em;font-size:10px;box-shadow:0 2px 8px rgba(91,110,245,.3)}
 
 /* ---------- 质感增强 ---------- */
-.logo{animation:logoFloat 5s ease-in-out infinite}
-@keyframes logoFloat{0%,100%{box-shadow:0 6px 16px rgba(91,110,245,.35)}50%{box-shadow:0 8px 24px rgba(139,92,246,.48)}}
+/* 软件渲染（--disable-gpu）下常驻无限动画会持续触发整页重绘，造成操作“慢半拍”，故改为静态 */
+.logo{box-shadow:0 6px 16px rgba(91,110,245,.35)}
 .stat-value{background:linear-gradient(135deg,#2a3557,#4b5a8f);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
 .stat.alert .stat-value,.stat.ok .stat-value{-webkit-text-fill-color:currentColor;background:none}
 .exam-card{border-left-width:5px}
-.nav-item.active .nav-mark{animation:markGlow 2s ease-in-out infinite}
-@keyframes markGlow{0%,100%{box-shadow:0 0 0 0 rgba(255,255,255,.5)}50%{box-shadow:0 0 0 4px rgba(255,255,255,.12)}}
+.nav-item.active .nav-mark{box-shadow:0 0 0 3px rgba(255,255,255,.12)}
 @media(max-width:1180px){
   .sb-center .sb-metric:nth-child(n+4){display:none}
   .sb-project{max-width:130px}

@@ -218,7 +218,6 @@
     renderInspector();
     renderData();
     renderRules();
-    call('setTitle', state.projectName || '未命名项目').catch(() => {});
     renderStatusbar();
     markSaved();
   }
@@ -590,21 +589,37 @@
     setSaveStatus('saved', '本地已保存');
   }
 
-  async function commit(message) {
-    renderAll();
+  // 自动保存防抖：连续输入/拖动时合并为一次跨进程写盘，避免每一下都“慢半拍”
+  let _saveTimer = null;
+  let _saveToken = 0;
+  function scheduleSave(immediate) {
+    const token = ++_saveToken;
     const el = $('#saveIndicator');
     el.textContent = '保存中…';
     el.className = 'save-indicator saving';
     setSaveStatus('saving', '保存中…');
-    try {
-      const res = await call('autosave', JSON.stringify(state));
-      if (!res.ok) throw new Error(res.error || '保存失败');
-      markSaved();
-    } catch (e) {
-      el.textContent = '保存失败';
-      setSaveStatus('error', '保存失败');
-      toast('自动保存失败：' + e.message, 'error');
-    }
+    const write = async () => {
+      const snapshot = JSON.stringify(state);
+      try {
+        const res = await call('autosave', snapshot);
+        if (token !== _saveToken) return; // 已有更新的改动，忽略这次过期结果
+        if (!res.ok) throw new Error(res.error || '保存失败');
+        markSaved();
+      } catch (e) {
+        if (token !== _saveToken) return;
+        el.textContent = '保存失败';
+        setSaveStatus('error', '保存失败');
+        toast('自动保存失败：' + e.message, 'error');
+      }
+    };
+    if (_saveTimer) clearTimeout(_saveTimer);
+    if (immediate) write();
+    else _saveTimer = setTimeout(write, 350);
+  }
+
+  async function commit(message, immediate) {
+    renderAll();
+    scheduleSave(!!immediate);
     if (message) toast(message, 'success');
   }
 
@@ -635,7 +650,7 @@
         const exists = state.assignments.some(a => String(a.classId) === String(cid) && String(a.subjectId) === String(sid));
         if (exists) { toast('该班级的这科考试已安排，请先删除原安排', 'error'); return false; }
         state.assignments.push({ id: uid('a'), classId: cid, subjectId: sid, roomId: roomId, slotId: slotId, locked: false });
-        commit('已添加考试安排');
+        commit('已添加考试安排', true);
       });
   }
 
@@ -645,14 +660,14 @@
       switch (action) {
         case 'new':
           if (!confirm('新建项目会清空当前数据，确定继续吗？（建议先另存为备份）')) return;
-          state = emptyState(); selectedId = null; commit('已新建空白项目'); break;
+          state = emptyState(); selectedId = null; commit('已新建空白项目', true); break;
         case 'open': {
           const res = await call('openProject');
           if (res.cancel) return;
           if (!res.ok) throw new Error(res.error || '打开失败');
           state = res.state; state.timetable = state.timetable || [];
           ttClassFilter = ''; ttTeacherFilter = '';
-          selectedId = null; commit('已打开项目：' + state.projectName); break;
+          selectedId = null; commit('已打开项目：' + state.projectName, true); break;
         }
         case 'saveAs': {
           const res = await call('saveProjectAs', JSON.stringify(state));
@@ -695,7 +710,7 @@
             ids.roomId.has(String(a.roomId)) && ids.slotId.has(String(a.slotId)));
           selectedId = null;
           const dropped = before - state.assignments.length;
-          commit(dropped ? `基础数据已导入，已清理 ${dropped} 条失效安排` : '基础数据已导入，请检查后重新排考'); break;
+          commit(dropped ? `基础数据已导入，已清理 ${dropped} 条失效安排` : '基础数据已导入，请检查后重新排考', true); break;
         }
         case 'teacherTemplate': {
           const res = await call('downloadTeacherTemplate');
@@ -717,7 +732,7 @@
           state.teachers = res.state.teachers || [];
           state.subjects = res.state.subjects || [];
           const added = state.subjects.filter(s => !beforeSubs.has(String(s.name))).length;
-          commit(`已导入 ${state.teachers.length} 位教师${added ? `，并补录 ${added} 个科目` : ''}`); break;
+          commit(`已导入 ${state.teachers.length} 位教师${added ? `，并补录 ${added} 个科目` : ''}`, true); break;
         }
         case 'importTimetable': {
           const res = await call('importTimetable', JSON.stringify(state));
@@ -735,7 +750,7 @@
           const add = (beforeSet, arr) => arr.filter(x => !beforeSet.has(String(x.name))).length;
           const c = add(before.classes, state.classes), s = add(before.subjects, state.subjects), t = add(before.teachers, state.teachers);
           dataTab = 'timetable';
-          commit(`已导入 ${state.timetable.length} 节课${(c || s || t) ? `，补录 ${c} 班 / ${s} 科 / ${t} 师` : ''}`); break;
+          commit(`已导入 ${state.timetable.length} 节课${(c || s || t) ? `，补录 ${c} 班 / ${s} 科 / ${t} 师` : ''}`, true); break;
         }
         case 'schedule': {
           if (!state.classes.length || !state.subjects.length || !state.rooms.length || !state.slots.length) {
@@ -746,7 +761,7 @@
           if (!res.ok) throw new Error(res.error || '排考失败');
           state.assignments = res.assignments;
           selectedId = null;
-          commit();
+          commit(null, true);
           toast(res.message, res.unscheduled && res.unscheduled.length ? 'error' : 'success');
           break;
         }
@@ -757,16 +772,16 @@
           break;
         case 'clear':
           if (!confirm('确定清空所有考试安排吗？基础数据会保留。')) return;
-          state.assignments = []; selectedId = null; commit('已清空考试安排'); break;
+          state.assignments = []; selectedId = null; commit('已清空考试安排', true); break;
         case 'clearSample':
           if (!confirm('确定清空所有基础数据和考试安排吗？此操作不可撤销。')) return;
           state.classes = []; state.subjects = []; state.teachers = []; state.timetable = [];
           state.rooms = []; state.slots = []; state.assignments = [];
           ttClassFilter = ''; ttTeacherFilter = ''; selectedId = null;
-          commit('已清空全部数据'); break;
+          commit('已清空全部数据', true); break;
         case 'reseed':
           state.rules.seed = (Number(rules().seed) || 0) + 1;
-          commit('已更换随机种子，点击“一键自动排考”生成新方案'); break;
+          commit('已更换随机种子，点击“一键自动排考”生成新方案', true); break;
         default: break;
       }
     } catch (e) {
@@ -807,13 +822,13 @@
             id: uid('w'), day: '周一', period: '第1节',
             classId: cid, subjectId: state.subjects[0].id, teacherId: tid, room: ''
           });
-          commit('已新增一节课');
+          commit('已新增一节课', true);
           return;
         }
         const conf = DATA_CONF[add.dataset.addRow];
         const item = Object.assign({ id: uid(conf.prefix) }, conf.defaults);
         state[conf.key].push(item);
-        commit('已新增一行');
+        commit('已新增一行', true);
         return;
       }
       const del = e.target.closest('[data-delete-row]');
@@ -822,7 +837,7 @@
         if (key === 'timetable') {
           if (!confirm('确定删除这节课吗？')) return;
           state.timetable = state.timetable.filter(x => String(x.id) !== String(id));
-          commit('已删除一节课');
+          commit('已删除一节课', true);
           return;
         }
         if (!confirm('确定删除这一行吗？相关的考试安排也会一并删除。')) return;
@@ -830,12 +845,13 @@
         const field = { classes: 'classId', subjects: 'subjectId', rooms: 'roomId', slots: 'slotId' }[key];
         state.assignments = state.assignments.filter(a => String(a[field]) !== String(id));
         selectedId = null;
-        commit('已删除');
+        commit('已删除', true);
       }
     });
 
     $('#projectName').addEventListener('change', (e) => {
       state.projectName = e.target.value.trim() || '未命名排考项目';
+      call('setTitle', state.projectName).catch(() => {});
       commit();
     });
 
@@ -936,7 +952,7 @@
       } else if (btn.dataset.inspectorAction === 'delete') {
         if (!confirm('确定删除这场考试安排吗？')) return;
         state.assignments = state.assignments.filter(x => String(x.id) !== String(selectedId));
-        selectedId = null; commit('已删除考试安排');
+        selectedId = null; commit('已删除考试安排', true);
       }
     });
 
