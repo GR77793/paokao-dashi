@@ -412,13 +412,15 @@
     const tea = Object.fromEntries((state.teachers || []).map(x => [String(x.id), x]));
     const list = state.timetable || [];
 
-    // 失效筛选重置
-    if (ttTeacherFilter && !(state.teachers || []).some(t => String(t.id) === ttTeacherFilter)) ttTeacherFilter = '';
-    if (ttClassFilter && !state.classes.some(c => String(c.id) === ttClassFilter)) ttClassFilter = '';
-
     const isTeacher = ttView === 'teacher';
-    const filterId = isTeacher ? ttTeacherFilter : ttClassFilter;
-    const shown = filterId ? list.filter(w => String(isTeacher ? w.teacherId : w.classId) === filterId) : list;
+    const arr = isTeacher ? (state.teachers || []) : state.classes;
+    let rawFilter = isTeacher ? ttTeacherFilter : ttClassFilter;
+    // 失效筛选重置（'__all__' 表示合并总览，保留）
+    if (rawFilter && rawFilter !== '__all__' && !arr.some(x => String(x.id) === rawFilter)) rawFilter = '';
+    // 默认展示单个教师/班级的一张课表（对齐参照图），未选择时取第一位
+    const filterId = (!rawFilter && arr.length) ? String(arr[0].id) : rawFilter;
+    const showAll = filterId === '__all__';
+    const shown = (!filterId || showAll) ? list : list.filter(w => String(isTeacher ? w.teacherId : w.classId) === filterId);
 
     // 节次、星期完全按数据自适应
     const periods = Array.from(new Set(shown.map(w => String(w.period || '').trim()).filter(Boolean)))
@@ -431,19 +433,22 @@
       <button class="tt-view-btn ${!isTeacher ? 'active' : ''}" data-tt-view="class">班级课表</button>
     </div>`;
 
-    let filterOptions = `<option value="">全部${isTeacher ? '教师' : '班级'}（合并查看）</option>` +
-      (isTeacher ? state.teachers || [] : state.classes).map(x =>
-        `<option value="${esc(x.id)}" ${String(filterId) === String(x.id) ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+    // 先列具体教师/班级（默认选中第一位），最后才是“合并总览”可选项
+    let filterOptions = arr.map(x =>
+        `<option value="${esc(x.id)}" ${String(filterId) === String(x.id) ? 'selected' : ''}>${esc(x.name)}</option>`).join('') +
+      `<option value="__all__" ${showAll ? 'selected' : ''}>全部${isTeacher ? '教师' : '班级'}（合并总览）</option>`;
 
     // 标题：仿参照图“教师名(N节)”
-    let titleText = isTeacher ? '全校教师课表' : '全校班级课表';
-    if (filterId) {
-      const picked = (isTeacher ? state.teachers || [] : state.classes).find(x => String(x.id) === filterId);
+    let titleText = isTeacher ? '教师课表' : '班级课表';
+    if (filterId && filterId !== '__all__') {
+      const picked = arr.find(x => String(x.id) === filterId);
       if (picked) titleText = `${picked.name}(${shown.length}节)`;
+    } else if (showAll) {
+      titleText = `全校${isTeacher ? '教师' : '班级'}课表（合并总览）`;
     }
 
     let html = `<div class="table-toolbar">
-      <h3>${esc(titleText)}　<span style="color:var(--muted);font-weight:400;font-size:12px">共 ${list.length} 节</span></h3>
+      <h3>${esc(titleText)}　<span style="color:var(--muted);font-weight:400;font-size:12px">全校共 ${list.length} 节</span></h3>
       <div class="tt-filter">
         ${viewTabs}
         <select id="${isTeacher ? 'ttTeacherFilter' : 'ttClassFilter'}" aria-label="筛选">${filterOptions}</select>
@@ -452,8 +457,8 @@
     </div>`;
     html += '<p class="tt-edit-note">' +
       (isTeacher
-        ? '教师课表：按节次 × 星期展示每位教师在各班的任课，单元格为“科目(班级)”。可切换上方下拉查看指定教师，或点“班级课表”视角。'
-        : '班级课表：展示每个班在各节的任课科目与教师。点击有课单元格可定位到下方明细修改。') +
+        ? '默认展示一位教师的个人课表（仿学校纸质课表），单元格为“科目(班级)”。用上方下拉切换教师，或点“班级课表”看某个班；如需全校汇总可选“合并总览”。'
+        : '默认展示一个班的课表，单元格为“科目 / 任课教师”。用上方下拉切换班级，或点“教师课表”看某位教师；如需全校汇总可选“合并总览”。') +
       ' 节次与星期按导入内容自动显示。</p>';
 
     if (!shown.length) {
@@ -475,7 +480,9 @@
       days.forEach(d => {
         const cells = cellIndex[String(p).trim() + '||' + d] || [];
         if (!cells.length) { html += '<td><div class="tt-cell tt-empty">·</div></td>'; return; }
-        const cellHtml = cells.map(w => {
+        // 合并总览时每格可能十几条，限制显示条数并把表格高度锁死，避免撑爆/卡顿
+        const MAX = showAll ? 3 : 6;
+        const cellHtml = cells.slice(0, MAX).map(w => {
           const s = sub[String(w.subjectId)] || {}, t = tea[String(w.teacherId)] || {}, c = cls[String(w.classId)] || {};
           const color = s.color || '#5b8def';
           // 教师视角显示“科目(班级)”，班级视角显示“科目 / 教师”
@@ -488,7 +495,8 @@
             ${w.room ? `<span class="tt-room">${esc(w.room)}</span>` : ''}
           </div>`;
         }).join('');
-        html += `<td>${cellHtml}</td>`;
+        const more = cells.length > MAX ? `<div class="tt-cell-more">+${cells.length - MAX} 节</div>` : '';
+        html += `<td>${cellHtml}${more}</td>`;
       });
       html += '</tr>';
     });
@@ -792,8 +800,8 @@
           if (!state.classes.length || !state.subjects.length) {
             toast('请先在“班级”和“科目”里添加数据', 'error'); return;
           }
-          const cid = ttClassFilter || state.classes[0].id;
-          const tid = ttTeacherFilter || (state.teachers || [])[0]?.id || '';
+          const cid = (ttClassFilter && ttClassFilter !== '__all__') ? ttClassFilter : state.classes[0].id;
+          const tid = (ttTeacherFilter && ttTeacherFilter !== '__all__') ? ttTeacherFilter : ((state.teachers || [])[0]?.id || '');
           state.timetable = state.timetable || [];
           state.timetable.push({
             id: uid('w'), day: '周一', period: '第1节',

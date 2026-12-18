@@ -305,7 +305,8 @@ table.tt-matrix{width:100%;border-collapse:separate;border-spacing:3px;table-lay
 table.tt-matrix th,table.tt-matrix td{border:0;padding:0;text-align:center}
 table.tt-matrix th{background:#f2f5fb;font-size:12px;font-weight:650;color:#5b6885;padding:10px 4px;border-radius:8px}
 table.tt-matrix td{height:60px;vertical-align:middle;background:#fbfcfe;border-radius:8px}
-.tt-cell{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px;height:100%;padding:5px;cursor:pointer;border-radius:8px;border-left:3px solid var(--accent,#5b8def);background:#fff;transition:.14s}
+.tt-cell{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px;min-height:44px;padding:5px;margin:1px 0;cursor:pointer;border-radius:8px;border-left:3px solid var(--accent,#5b8def);background:#fff;transition:.14s}
+.tt-cell-more{font-size:10px;color:var(--muted);background:#eef2fa;border-radius:6px;padding:2px 0;margin-top:2px}
 .tt-cell:hover{background:var(--primary-soft);transform:translateY(-1px)}
 .tt-cell .tt-sub{font-size:12px;font-weight:650;color:var(--text)}
 .tt-cell .tt-teacher{font-size:10px;color:var(--muted)}
