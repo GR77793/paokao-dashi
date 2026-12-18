@@ -1,0 +1,23 @@
+# Python 缓存
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# PyInstaller 构建产物
+build/
+dist/
+*.spec
+
+# 本地数据（含用户隐私，不入库）
+*.json
+
+# 临时截图/验证脚本
+preview*.png
+_verify*.py
+_final*.py
+_fc.py
+
+# 编辑器
+.vscode/
+.idea/
+.DS_Store
